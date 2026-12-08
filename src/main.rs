@@ -4,7 +4,7 @@ use clap::Parser;
 use elf::{endian::AnyEndian, ElfBytes};
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::{cmp::max, fmt::format};
 
 static BLOCK_SIZE: i128 = 0x4000;
@@ -482,6 +482,11 @@ fn sign_elf_file(
         }
     }
 
+    // Extended info follows the ELF headers at a 16-byte boundary.
+    let position = output_file.stream_position()?;
+    let padding = align_up(position as i128, 16) as u64 - position;
+    output_file.write_all(&vec![0; padding as usize])?;
+
     // ELF EXT INFO
     let mut elf_ext_info_pack = vec![];
 
@@ -583,24 +588,9 @@ fn sign_elf_file(
             .unwrap();
     }
 
-    let mut start_offset = 0;
     for entry in entries.iter() {
-        let mut entry_body_pack = vec![];
-
-        entry_body_pack.write_all(&entry.data).unwrap();
-
-        if start_offset == 0 {
-            start_offset = entry.offset as usize + entry.data.len();
-        } else {
-            while start_offset < entry.offset as usize {
-                entry_body_pack.write_u8(0).unwrap();
-                start_offset += 1;
-            }
-
-            start_offset = entry.offset as usize + entry.data.len();
-        }
-
-        output_file.write(&entry_body_pack).unwrap();
+        output_file.seek(SeekFrom::Start(entry.offset as u64))?;
+        output_file.write_all(&entry.data)?;
     }
 
     if !version_data.is_empty() {
